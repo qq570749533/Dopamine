@@ -23,7 +23,7 @@
         stackView.axis = UILayoutConstraintAxisVertical;
         stackView.spacing = 2;
         stackView.translatesAutoresizingMaskIntoConstraints = NO;
-        stackView.alignment = UIStackViewAlignmentLeading;
+        stackView.alignment = UIStackViewAlignmentCenter;
 
         [self addSubview:stackView];
 
@@ -49,6 +49,7 @@
         [subtitles enumerateObjectsUsingBlock:^(NSAttributedString *formatedText, NSUInteger idx, BOOL *stop) {
             UILabel *label = [[UILabel alloc] init];
             label.attributedText = formatedText;
+            label.textAlignment = NSTextAlignmentCenter;
             label.translatesAutoresizingMaskIntoConstraints = NO;
             [stackView addArrangedSubview:label];
             if (idx == 5) {
