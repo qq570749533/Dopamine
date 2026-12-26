@@ -360,11 +360,22 @@ int reboot3(uint64_t flags, ...);
 
 - (void)enterSafeMode
 {
+    // 方案B：只落安全模式标记，不删 basebin/present，避免环境半禁用导致重进黑屏
+    if ([self isJailbroken]) {
+        NSString *safeModePath = JBROOT_PATH(@"/basebin/.safe_mode");
+        [self runAsRoot:^{
+            [self runUnsandboxed:^{
+                [[NSData data] writeToFile:safeModePath atomically:YES];
+            }];
+        }];
+    }
     [self runAsRoot:^{
         [self runUnsandboxed:^{
             exec_cmd_trusted(JBROOT_PATH("/usr/bin/killall"), "-11", "SpringBoard", NULL);
         }];
     }];
+    // 退出当前进程，避免残留隐藏视图导致再次进入黑屏
+    exit(0);
 }
 
 - (void)refreshJailbreakApps

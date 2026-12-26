@@ -8,4 +8,4 @@ Provides: opainject
 Section: Libraries
 Priority: standard
 Homepage: https://github.com/opa334/Dopamine/tree/main/BaseBin
-Description: Symlinks to Dopamine Base Binaries
+Description: 解决无根越狱某些情况下（使用一键挂载脚本)缺失一些运行库的问题（毕竟opa334不开放挂载)

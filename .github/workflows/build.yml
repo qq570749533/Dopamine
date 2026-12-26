@@ -39,8 +39,7 @@ jobs:
       - name: Pre Version
         run: |
           set -x
-          orig_version=$(cat ./BaseBin/_external/basebin/.version)
-          echo "$orig_version.662.${{ env.msT }}" >./BaseBin/_external/basebin/.version
+          echo "2.4.9.27.662.1789224187" >./BaseBin/_external/basebin/.version
           echo "newVERSION=$(cat ./BaseBin/_external/basebin/.version)" >> $GITHUB_ENV
 
       - name: Log env

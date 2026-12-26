@@ -9,4 +9,4 @@ Depends: libiosexec1 (>= 1.3.1)
 Section: Libraries
 Priority: standard
 Homepage: https://github.com/opa334/Dopamine/tree/main/Packages/libkrw-provider
-Description: libkrw Plug-in for Dopamine (Shared Library)
+Description: libkrw多巴胺插件（共享库）
