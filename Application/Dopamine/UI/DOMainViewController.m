@@ -77,8 +77,8 @@
         [DOGlobalAppearance mainSubtitleString:[[DOEnvironmentManager sharedManager] versionSupportString]],
         [DOGlobalAppearance secondarySubtitleString:DOLocalizedString(@"Credits_Made_By") withAlpha:0.8],
         [DOGlobalAppearance secondarySubtitleString:DOLocalizedString(@"AAAA") withAlpha:0.6],
+        [DOGlobalAppearance secondarySubtitleString:DOLocalizedString(@"不要为了升级而放弃越狱的乐趣~") withAlpha:0.6],
         [DOGlobalAppearance secondarySubtitleString:DOLocalizedString(@"升级变乖乖，越狱才坏坏～") withAlpha:0.6],
-        [DOGlobalAppearance secondarySubtitleString:DOLocalizedString(@"请用官方版本复测任何问题，再向开发者报告~") withAlpha:0.6],
         [DOGlobalAppearance secondarySubtitleString:@" " withAlpha:0.8]
     ]];
     
