@@ -40,16 +40,8 @@ jobs:
         run: |
           set -x
           orig_version=$(cat ./BaseBin/_external/basebin/.version)
-          git clone https://github.com/roothide/Dopamine2-roothide.git Dopamine2-roothide
-          cd Dopamine2-roothide
-          commitCount=$(git rev-list --count HEAD)
-          cd ..
-          if [ -n "$commitCount" ]; then
-            echo "$orig_version.$commitCount.${{ env.msT }}" >./BaseBin/_external/basebin/.version
-            echo "newVERSION=$(cat ./BaseBin/_external/basebin/.version)" >> $GITHUB_ENV
-          else
-            exit 1
-          fi
+          echo "$orig_version.662.${{ env.msT }}" >./BaseBin/_external/basebin/.version
+          echo "newVERSION=$(cat ./BaseBin/_external/basebin/.version)" >> $GITHUB_ENV
 
       - name: Log env
         run: |
