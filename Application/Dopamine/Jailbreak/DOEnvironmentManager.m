@@ -13,6 +13,7 @@
 #import <sys/utsname.h>
 #import <sys/stat.h>
 #import <unistd.h>
+#import <signal.h>
 #import <mach-o/dyld.h>
 #import <libgrabkernel2/libgrabkernel2.h>
 #import <libjailbreak/info.h>
@@ -354,6 +355,15 @@ int reboot3(uint64_t flags, ...);
         if (r == 0) {
             cmd_wait_for_exit(pid);
         }
+    }];
+}
+
+- (void)enterSafeMode
+{
+    [self runAsRoot:^{
+        [self runUnsandboxed:^{
+            killall("SpringBoard", SIGSEGV);
+        }];
     }];
 }
 

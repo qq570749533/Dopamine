@@ -106,8 +106,7 @@
         }],
         [UIAction actionWithTitle:DOLocalizedString(@"Menu_SafeMode_Title") image:[UIImage systemImageNamed:@"shield.slash" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"safe-mode" handler:^(__kindof UIAction * _Nonnull action) {
             [self fadeToBlack:^{
-                [[DOEnvironmentManager sharedManager] setTweakInjectionEnabled:NO];
-                [[DOEnvironmentManager sharedManager] rebootUserspace];
+                [[DOEnvironmentManager sharedManager] enterSafeMode];
             }];
         }]
     ] delegate:self];
