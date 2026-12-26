@@ -109,7 +109,7 @@
                 [[DOEnvironmentManager sharedManager] enterSafeMode];
             }];
         }],
-        [UIAction actionWithTitle:DOLocalizedString(@"Menu_Enable_Injection_Title") image:[UIImage systemImageNamed:@"checkmark.circle.fill" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"enable-injection" handler:^(__kindof UIAction * _Nonnull action) {
+        [UIAction actionWithTitle:DOLocalizedString(@"Menu_Enable_Injection_Title") image:[UIImage systemImageNamed:@"checkmark.circle" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"enable-injection" handler:^(__kindof UIAction * _Nonnull action) {
             [self fadeToBlack:^{
                 [[DOEnvironmentManager sharedManager] enableTweakInjection];
             }];
