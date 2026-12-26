@@ -108,6 +108,11 @@
             [self fadeToBlack:^{
                 [[DOEnvironmentManager sharedManager] enterSafeMode];
             }];
+        }],
+        [UIAction actionWithTitle:DOLocalizedString(@"Menu_Enable_Injection_Title") image:[UIImage systemImageNamed:@"shield.checkmark" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"enable-injection" handler:^(__kindof UIAction * _Nonnull action) {
+            [self fadeToBlack:^{
+                [[DOEnvironmentManager sharedManager] enableTweakInjection];
+            }];
         }]
     ] delegate:self];
     

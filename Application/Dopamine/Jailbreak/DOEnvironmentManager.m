@@ -378,6 +378,20 @@ int reboot3(uint64_t flags, ...);
     exit(0);
 }
 
+- (void)enableTweakInjection
+{
+    // 删除安全模式标记以恢复插件注入，随后注销
+    if ([self isJailbroken]) {
+        NSString *safeModePath = JBROOT_PATH(@"/basebin/.safe_mode");
+        [self runAsRoot:^{
+            [self runUnsandboxed:^{
+                [[NSFileManager defaultManager] removeItemAtPath:safeModePath error:nil];
+            }];
+        }];
+    }
+    [self respring];
+}
+
 - (void)refreshJailbreakApps
 {
     [self runAsRoot:^{
