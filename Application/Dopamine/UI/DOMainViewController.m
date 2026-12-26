@@ -375,8 +375,7 @@
 
 - (BOOL)actionMenuShowsChevronForAction:(UIAction *)action
 {
-    if ([action.identifier isEqualToString:@"settings"]) return YES;
-    return NO;
+    return YES;
 }
 
 - (BOOL)actionMenuActionIsEnabled:(UIAction *)action
