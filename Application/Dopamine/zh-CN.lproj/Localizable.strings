@@ -14,6 +14,7 @@
 "Menu_Restart_SpringBoard_Title" = "重启 SpringBoard";
 "Menu_Reboot_Userspace_Title" = "重启用户空间";
 "Menu_Credits_Title" = "关于";
+"Menu_SafeMode_Title" = "安全模式";
 
 // Updating
 "Button_Update" = "更新";

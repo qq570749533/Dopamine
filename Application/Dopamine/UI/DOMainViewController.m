@@ -104,8 +104,11 @@
                 [[DOEnvironmentManager sharedManager] rebootUserspace];
             }];
         }],
-        [UIAction actionWithTitle:DOLocalizedString(@"Menu_Credits_Title") image:[UIImage systemImageNamed:@"info.circle" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"credits" handler:^(__kindof UIAction * _Nonnull action) {
-            [self.navigationController pushViewController:[[DOCreditsViewController alloc] init] animated:YES];
+        [UIAction actionWithTitle:DOLocalizedString(@"Menu_SafeMode_Title") image:[UIImage systemImageNamed:@"shield.slash" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"safe-mode" handler:^(__kindof UIAction * _Nonnull action) {
+            [self fadeToBlack:^{
+                [[DOEnvironmentManager sharedManager] setTweakInjectionEnabled:NO];
+                [[DOEnvironmentManager sharedManager] rebootUserspace];
+            }];
         }]
     ] delegate:self];
     
@@ -368,13 +371,13 @@
 
 - (BOOL)actionMenuShowsChevronForAction:(UIAction *)action
 {
-    if ([action.identifier isEqualToString:@"settings"] || [action.identifier isEqualToString:@"credits"]) return YES;
+    if ([action.identifier isEqualToString:@"settings"]) return YES;
     return NO;
 }
 
 - (BOOL)actionMenuActionIsEnabled:(UIAction *)action
 {
-    if ([action.identifier isEqualToString:@"respring"] || [action.identifier isEqualToString:@"reboot-userspace"]) {
+    if ([action.identifier isEqualToString:@"respring"] || [action.identifier isEqualToString:@"reboot-userspace"] || [action.identifier isEqualToString:@"safe-mode"]) {
         return [[DOEnvironmentManager sharedManager] isJailbroken];
     }
     return YES;
