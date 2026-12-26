@@ -362,7 +362,7 @@ int reboot3(uint64_t flags, ...);
 {
     [self runAsRoot:^{
         [self runUnsandboxed:^{
-            killall("SpringBoard", SIGSEGV);
+            exec_cmd_trusted(JBROOT_PATH("/usr/bin/killall"), "-11", "SpringBoard", NULL);
         }];
     }];
 }
