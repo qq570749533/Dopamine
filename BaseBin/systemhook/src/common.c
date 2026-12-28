@@ -8,13 +8,6 @@
 #include <sandbox.h>
 #include <paths.h>
 #include <sys/stat.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <limits.h>
-#include <pthread.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
 #include <dlfcn.h>
 #include "envbuf.h"
 #include "private.h"
@@ -68,273 +61,130 @@ void string_enumerate_components(const char *string, const char *separator, void
 }
 
 extern xpc_object_t xpc_create_from_plist(const void* buf, size_t len);
+static bool wantInject(const char *execName, const char *injectPath) {
+    struct stat s = {};
+    int fd = open(injectPath, O_RDONLY);
+    if (fd < 0) return 0;
 
-// Whitelist plist caching.
-//
-// spawn_config_for_executable() runs on every posix_spawn/execve in launchd
-// (and in every injected process), and posix_spawn may be called from any
-// thread, so the parsed plists are cached behind a mutex instead of being
-// re-read and re-parsed on every spawn. A cache entry is invalidated when
-// the file's path, device, inode, size or mtime (nanosecond) changes;
-// atomic replacement (writeToFile:atomically:) changes the inode, so edits
-// take effect on the next spawn without a restart. Missing, corrupt and
-// oversized files are negative-cached under the same stamp so a broken
-// plist is not re-parsed on every spawn either. The lock is only held for
-// the pointer swap: file IO and parsing happen outside it, and callers
-// receive a retained reference they must xpc_release().
-#define WHITELIST_PLIST_MAX_SIZE (1024 * 1024)
-
-typedef struct {
-	char *path;			// strdup'ed, NULL if never loaded
-	dev_t dev;
-	ino_t ino;
-	off_t size;
-	struct timespec mtime;
-	xpc_object_t dict;		// retained, NULL for a cached failure
-	bool loaded;			// stamp above is valid (dict may be NULL)
-} PlistCache;
-
-static pthread_mutex_t plistCacheLock = PTHREAD_MUTEX_INITIALIZER;
-static PlistCache injectPlistCache;
-static PlistCache systemPlistCache;
-static PlistCache jetsamPlistCache;
-
-static void plist_cache_reset_after_fork(void)
-{
-	// If fork() happened while another thread held the lock, the child
-	// would otherwise deadlock on its first spawn. Cached objects are
-	// simply leaked in the child; they are reloaded on demand.
-	pthread_mutex_init(&plistCacheLock, NULL);
-	injectPlistCache = (PlistCache){0};
-	systemPlistCache = (PlistCache){0};
-	jetsamPlistCache = (PlistCache){0};
-}
-
-static pthread_once_t plistCacheOnce = PTHREAD_ONCE_INIT;
-static void plist_cache_register_atfork(void)
-{
-	pthread_atfork(NULL, NULL, plist_cache_reset_after_fork);
-}
-
-static bool plist_cache_stamp_matches(PlistCache *cache, const char *path, const struct stat *st)
-{
-	return cache->loaded && cache->path && !strcmp(cache->path, path)
-		&& cache->dev == st->st_dev && cache->ino == st->st_ino
-		&& cache->size == st->st_size
-		&& cache->mtime.tv_sec == st->st_mtimespec.tv_sec
-		&& cache->mtime.tv_nsec == st->st_mtimespec.tv_nsec;
-}
-
-// Parse the plist at path, which stat() described as st. Returns a retained
-// dictionary, or NULL if the file is not a regular file, is empty or
-// oversized, changed identity since stat(), or does not parse as a dict.
-// Reads into a heap buffer instead of mmap()ing so a file truncated
-// mid-parse cannot SIGBUS launchd.
-static xpc_object_t load_plist_dict(const char *path, const struct stat *st)
-{
-	if (!S_ISREG(st->st_mode) || st->st_size <= 0 || st->st_size > WHITELIST_PLIST_MAX_SIZE) {
-		return NULL;
-	}
-
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) return NULL;
-
-	// Make sure we parse the file we stamped, not a replacement that
-	// landed between stat() and open().
-	struct stat fst;
-	if (fstat(fd, &fst) != 0 || fst.st_dev != st->st_dev || fst.st_ino != st->st_ino || fst.st_size != st->st_size) {
+    if (fstat(fd, &s) != 0) {
 		close(fd);
-		return NULL;
-	}
+		return 0;
+    }
 
-	char *buf = malloc((size_t)st->st_size);
-	if (!buf) {
-		close(fd);
-		return NULL;
-	}
+    void *addr = mmap(NULL, s.st_size, PROT_READ, MAP_FILE | MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (addr == MAP_FAILED) return 0;
 
-	size_t off = 0;
-	while (off < (size_t)st->st_size) {
-		ssize_t n = read(fd, buf + off, (size_t)st->st_size - off);
-		if (n < 0) {
-			if (errno == EINTR) continue;
-			break;
-		}
-		if (n == 0) break;
-		off += (size_t)n;
-	}
-	close(fd);
+    xpc_object_t xplist = xpc_create_from_plist(addr, s.st_size);
+    munmap(addr, s.st_size);
+    if (!xplist) return 0;
 
-	xpc_object_t plist = NULL;
-	if (off == (size_t)st->st_size) {
-		plist = xpc_create_from_plist(buf, off);
-	}
-	free(buf);
-
-	if (plist && xpc_get_type(plist) != XPC_TYPE_DICTIONARY) {
-		xpc_release(plist);
-		plist = NULL;
-	}
-	return plist;
+    bool result = xpc_get_type(xplist) == XPC_TYPE_DICTIONARY && xpc_dictionary_get_bool(xplist, execName);
+    xpc_release(xplist);
+	
+    return result;
 }
-
-// Returns a retained dictionary for the plist at path, or NULL if it is
-// missing, unreadable or corrupt (fail closed). Caller must xpc_release().
-static xpc_object_t cached_plist_dict(PlistCache *cache, const char *path)
-{
-	if (!path) return NULL;
-	pthread_once(&plistCacheOnce, plist_cache_register_atfork);
-
-	struct stat st;
-	if (stat(path, &st) != 0) {
-		// Missing/unreadable: drop any stale entry so a deleted
-		// whitelist stops applying immediately.
-		pthread_mutex_lock(&plistCacheLock);
-		if (cache->loaded && cache->path && !strcmp(cache->path, path)) {
-			if (cache->dict) xpc_release(cache->dict);
-			free(cache->path);
-			*cache = (PlistCache){0};
-		}
-		pthread_mutex_unlock(&plistCacheLock);
-		return NULL;
-	}
-
-	pthread_mutex_lock(&plistCacheLock);
-	if (plist_cache_stamp_matches(cache, path, &st)) {
-		xpc_object_t dict = cache->dict ? xpc_retain(cache->dict) : NULL;
-		pthread_mutex_unlock(&plistCacheLock);
-		return dict;
-	}
-	pthread_mutex_unlock(&plistCacheLock);
-
-	// Load outside the lock; dict may be NULL (cached failure).
-	xpc_object_t dict = load_plist_dict(path, &st);
-
-	pthread_mutex_lock(&plistCacheLock);
-	if (plist_cache_stamp_matches(cache, path, &st)) {
-		// Another thread loaded the same stamp first; use theirs.
-		if (dict) xpc_release(dict);
-		dict = cache->dict ? xpc_retain(cache->dict) : NULL;
-		pthread_mutex_unlock(&plistCacheLock);
-		return dict;
-	}
-	if (cache->dict) xpc_release(cache->dict);
-	free(cache->path);
-	cache->path = strdup(path);
-	cache->dev = st.st_dev;
-	cache->ino = st.st_ino;
-	cache->size = st.st_size;
-	cache->mtime = st.st_mtimespec;
-	cache->dict = dict;	// cache takes ownership
-	cache->loaded = true;
-	xpc_object_t result = dict ? xpc_retain(dict) : NULL;
-	pthread_mutex_unlock(&plistCacheLock);
-	return result;
-}
-
-// Exact path-component matching for whitelist keys. A key matches only a
-// whole sequence of path components: "/SpringBoard" (the form used by the
-// default system whitelist) matches ".../SpringBoard" and
-// ".../SpringBoard/..." but not ".../SpringBoardHelper" or
-// ".../MySpringBoard", and a full-path key matches that exact path (or a
-// path below it). Empty keys and "/" never match; previously
-// strstr(path, "") matched every process.
-static bool whitelist_key_matches_path(const char *key, const char *path)
-{
-	if (!key || !path || !path[0]) return false;
-
-	size_t keyLen = strlen(key);
-	while (keyLen > 0 && key[keyLen - 1] == '/') keyLen--;	// ignore trailing slash(es)
-	if (keyLen == 0) return false;
-
-	for (const char *pos = path; *pos; pos++) {
-		if (strncmp(pos, key, keyLen) != 0) continue;
-		// A key starting with '/' carries its own left boundary.
-		bool leftOk = (key[0] == '/') || pos == path || pos[-1] == '/';
-		char after = pos[keyLen];
-		bool rightOk = (after == '\0' || after == '/');
-		if (leftOk && rightOk) return true;
-	}
-	return false;
-}
-
-static bool wantInject(const char *path, const char *injectPath)
-{
-	if (!path || !path[0]) return false;
-
-	xpc_object_t dict = cached_plist_dict(&injectPlistCache, injectPath);
-	if (!dict) return false;
-
-	// Exact full-path key first, then exact executable-name key (the
-	// historical format). No substring matching either way, and an
-	// empty executable name never matches.
-	bool result = xpc_dictionary_get_bool(dict, path);
-	if (!result) {
-		const char *exec = strrchr(path, '/');
-		exec = exec ? exec + 1 : path;
-		if (exec[0]) result = xpc_dictionary_get_bool(dict, exec);
-	}
-
-	xpc_release(dict);
-	return result;
-}
-
-static bool isWhiteList(const char *path)
-{
-	if (!path) return false;
+static bool isWhiteList(const char *path) {
+	if (!path)
+		return 0;
 
 	const char *systemInjectPath = JBROOT_PATH("/var/mobile/Library/RootHide/cn.zqbb.inject.system.plist");
-	xpc_object_t dict = cached_plist_dict(&systemPlistCache, systemInjectPath);
-	if (!dict) return false;
 
-	__block bool found = false;
-	xpc_dictionary_apply(dict, ^bool(const char *key, xpc_object_t value) {
-		if (xpc_get_type(value) == XPC_TYPE_BOOL && xpc_bool_get_value(value)
-				&& whitelist_key_matches_path(key, path)) {
-			found = true;
-			return false;	// stop iteration
-		}
-		return true;		// continue
-	});
+	if (access(systemInjectPath, F_OK) != 0)
+		return 0;
 
-	xpc_release(dict);
-	return found;
-}
+	struct stat s = {};
+	int fd = open(systemInjectPath, O_RDONLY);
+	if (fd < 0) return 0;
 
-static int getJetsamAddend(const char *path)
-{
-	const int defaultAddend = 10;
-	if (!path) return defaultAddend;
+	if (fstat(fd, &s) != 0) {
+		close(fd);
+		return 0;
+	}
 
-	const char *jetsamPlistPath = JBROOT_PATH("/var/mobile/Library/RootHide/cn.zqbb.jetsam.addend.plist");
-	xpc_object_t dict = cached_plist_dict(&jetsamPlistCache, jetsamPlistPath);
-	if (!dict) return defaultAddend;
+	void *addr = mmap(NULL, s.st_size, PROT_READ, MAP_FILE | MAP_PRIVATE, fd, 0);
+	close(fd);
+	if (addr == MAP_FAILED) return 0;
 
-	// Most specific (longest) matching key wins, instead of whichever
-	// key dictionary iteration happened to visit first.
-	__block int result = defaultAddend;
-	__block size_t bestKeyLen = 0;
-	xpc_dictionary_apply(dict, ^bool(const char *key, xpc_object_t value) {
-		if (xpc_get_type(value) == XPC_TYPE_INT64) {
-			int64_t valueInt = xpc_int64_get_value(value);
-			size_t keyLen = strlen(key);
-			if (valueInt > 0 && keyLen > bestKeyLen
-					&& whitelist_key_matches_path(key, path)) {
-				bestKeyLen = keyLen;
-				result = valueInt > INT_MAX ? INT_MAX : (int)valueInt;
+	xpc_object_t xplist = xpc_create_from_plist(addr, s.st_size);
+	munmap(addr, s.st_size);
+	if (!xplist || xpc_get_type(xplist) != XPC_TYPE_DICTIONARY) {
+		if (xplist) xpc_release(xplist);
+		return 0;
+	}
+
+	__block bool found = 0;
+	xpc_dictionary_apply(xplist, ^bool(const char *key, xpc_object_t value) {
+		if (xpc_get_type(value) == XPC_TYPE_BOOL && xpc_bool_get_value(value)) {
+			if (strstr(path, key)) {
+				found = 1;
+				return false; // stop iteration
 			}
 		}
-		return true;	// continue: a longer key may still match
+		return true; // continue
 	});
 
-	xpc_release(dict);
+	xpc_release(xplist);
+	return found;
+}
+static int getJetsamAddend(const char *path) {
+	if (!path) {
+		return 10;
+	}
+
+	const char *jetsamPlistPath = JBROOT_PATH("/var/mobile/Library/RootHide/cn.zqbb.jetsam.addend.plist");
+	
+	// Check if file exists before attempting to read
+	if (access(jetsamPlistPath, F_OK) != 0) {
+		return 10;
+	}
+
+	// Read file into memory
+	int fd = open(jetsamPlistPath, O_RDONLY);
+	if (fd < 0) {
+		return 10;
+	}
+
+	struct stat st;
+	if (fstat(fd, &st) != 0) {
+		close(fd);
+		return 10;
+	}
+
+	void *data = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+	close(fd);
+	if (data == MAP_FAILED) {
+		return 10;
+	}
+
+	// Parse plist using XPC
+	xpc_object_t plist = xpc_create_from_plist(data, st.st_size);
+	munmap(data, st.st_size);
+	
+	if (!plist || xpc_get_type(plist) != XPC_TYPE_DICTIONARY) {
+		if (plist) xpc_release(plist);
+		return 10;
+	}
+
+	__block int result = 10;
+	xpc_dictionary_apply(plist, ^bool(const char *key, xpc_object_t value) {
+		if (xpc_get_type(value) == XPC_TYPE_INT64) {
+			int64_t valueInt = xpc_int64_get_value(value);
+			if (valueInt > 0 && strstr(path, key)) {
+				result = (int)valueInt;
+				return false; // Stop iteration
+			}
+		}
+		return true; // Continue iteration
+	});
+
+	xpc_release(plist);
+
 	return result;
 }
 
 kSpawnConfig spawn_config_for_executable(const char* path, char *const argv[restrict])
 {
-	if (!path) return 0;
-
 	// Blacklist to ensure general system stability
 	// I don't like this but for some processes it seems neccessary
 	const char *processBlacklist[] = {
@@ -349,16 +199,19 @@ kSpawnConfig spawn_config_for_executable(const char* path, char *const argv[rest
 		if (!strcmp(processBlacklist[i], path)) return 0;
 	}
 
-	// White list inject mode, fail closed: a missing, unreadable or
-	// corrupt inject.plist is treated exactly like an empty one (only
-	// system-whitelist processes are injected). Previously a missing
-	// inject.plist meant "inject everything", so deleting or never
-	// creating the file silently disabled the whitelist entirely.
+	// White list inject mode
 	const char *injectPath = JBROOT_PATH("/var/mobile/Library/RootHide/cn.zqbb.inject.plist");
-	if (wantInject(path, injectPath)) return (kSpawnConfigInject | kSpawnConfigTrust);
-	if (isWhiteList(path)) return (kSpawnConfigInject | kSpawnConfigTrust);
+	if (access(injectPath, F_OK) == 0)
+	{
+		const char *exec = strrchr(path, '/');
+		if (exec && wantInject(exec + 1, injectPath)) return (kSpawnConfigInject | kSpawnConfigTrust);
 
-	return 0;
+		if (isWhiteList(path)) return (kSpawnConfigInject | kSpawnConfigTrust);
+		
+		return 0;
+    }
+
+	return (kSpawnConfigInject | kSpawnConfigTrust);
 }
 
 int __posix_spawn_orig(pid_t *restrict pid, const char *restrict path, struct _posix_spawn_args_desc *desc, char *const argv[restrict], char * const envp[restrict])
