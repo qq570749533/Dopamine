@@ -14,11 +14,13 @@ jobs:
   build:
     runs-on: macos-14
     steps:
+      # Build this repository (including the whitelist changes), not upstream
+      # roothide/Dopamine2-roothide. Mirrors the checkout step in build.yml.
       - name: Checkout
-        run: |
-          set -x
-          git clone --recursive https://github.com/roothide/Dopamine2-roothide ${{ github.workspace }}
-          
+        uses: actions/checkout@main
+        with:
+          submodules: recursive
+
       - name: Install Procursus
         uses: dhinakg/procursus-action@main
         with:
