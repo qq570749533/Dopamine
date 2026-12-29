@@ -57,9 +57,14 @@ jobs:
           echo "ctimestamp=${TS}" >> $GITHUB_ENV
           echo "shorthash=${SHASH}" >> $GITHUB_ENV
 
-      - name: Install libarchive
+      - name: libarchive headers (no brew; link via iPhoneOS SDK libarchive)
         run: |
-          brew install libarchive
+          set -x
+          mkdir -p /tmp/libarchive-include
+          curl -fsSL https://raw.githubusercontent.com/libarchive/libarchive/v3.7.4/libarchive/archive.h -o /tmp/libarchive-include/archive.h
+          curl -fsSL https://raw.githubusercontent.com/libarchive/libarchive/v3.7.4/libarchive/archive_entry.h -o /tmp/libarchive-include/archive_entry.h
+          sed -i '' 's|-I$(shell brew --prefix)/opt/libarchive/include|-I/tmp/libarchive-include|' BaseBin/libjailbreak/Makefile
+          grep -n libarchive-include BaseBin/libjailbreak/Makefile
 
       - name: Build
         run: |
