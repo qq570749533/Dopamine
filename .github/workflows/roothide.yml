@@ -12,13 +12,13 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15-intel
     steps:
-      - name: Checkout
-        run: |
-          set -x
-          git clone --recursive https://github.com/roothide/Dopamine2-roothide ${{ github.workspace }}
-          
+      - name: Checkout (this repo, incl. whitelist changes)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
       - name: Install Procursus
         uses: dhinakg/procursus-action@main
         with:
@@ -61,7 +61,7 @@ jobs:
 
       - name: Install libarchive
         run: |
-          brew install libarchive
+          brew install libarchive openssl
 
       - name: Build
         run: |
@@ -74,13 +74,13 @@ jobs:
           rm -rf $(xcrun --sdk iphoneos --show-sdk-path)/usr/include/xpc $(xcrun --sdk iphoneos --show-sdk-path)/usr/include/xpc.modulemap
           gmake -j$(sysctl -n hw.physicalcpu)
           VERSION=$(cat ./BaseBin/_external/basebin/.version)-$(git rev-parse --short HEAD)
-          mv ./Application/Dopamine.tipa  "./Application/roothide-Dopamine-${VERSION}.tipa"
+          mv ./Application/Dopamine.tipa  "./Application/roothide-Dopamine-whitelist-${VERSION}.tipa"
           echo "version=${VERSION}" >> $GITHUB_ENV
 
       - name: Upload Artifact
         id: dopamine-latest-upload
         uses: actions/upload-artifact@v4
         with:
-          name: roothide-Dopamine-${{ env.version }}.tipa
+          name: roothide-Dopamine-whitelist-${{ env.version }}.tipa
           path: |
-            ${{ github.workspace }}/Application/roothide-Dopamine-${{ env.version }}.tipa
+            ${{ github.workspace }}/Application/roothide-Dopamine-whitelist-${{ env.version }}.tipa
