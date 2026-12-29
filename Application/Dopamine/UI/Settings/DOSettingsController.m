@@ -873,8 +873,14 @@
             
             // 删除路径并卸载的操作
             UIAlertAction *deleteAction = [UIAlertAction actionWithTitle:DOLocalizedString(@"Button_Delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
-                
-                exec_cmd_root(JBROOT_PATH("/usr/bin/rm"), "-rf", [NSURL fileURLWithPath:targetMountPath].fileSystemRepresentation, NULL);
+
+                // path comes from a mobile-writable plist; never let a
+                // ".." component turn this root rm -rf loose outside mnt.
+                NSString *mntRoot = JBROOT_PATH(@"/mnt");
+                NSString *standardizedTarget = [targetMountPath stringByStandardizingPath];
+                if (mntRoot.length && [standardizedTarget hasPrefix:[mntRoot stringByAppendingString:@"/"]]) {
+                    exec_cmd_root(JBROOT_PATH("/usr/bin/rm"), "-rf", [NSURL fileURLWithPath:standardizedTarget].fileSystemRepresentation, NULL);
+                }
                 exec_cmd_root(JBROOT_PATH("/basebin/jbctl"), "internal", "unmount", [NSURL fileURLWithPath:path].fileSystemRepresentation, NULL);
                 
                 // 删除plist中的对应路径并保存

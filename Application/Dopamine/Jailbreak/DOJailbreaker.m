@@ -711,7 +711,10 @@ setenv("DYLD_INSERT_LIBRARIES", JBROOT_PATH("/basebin/systemhook.dylib"), 1);
 
         if (decodedDict && [decodedDict[@"path"] isKindOfClass:[NSArray class]]) {
             NSArray *paths = decodedDict[@"path"];
-            for (NSString *path in paths) {
+            for (id path in paths) {
+                // Plist is mobile-writable; a non-string element would
+                // crash fileURLWithPath: during jailbreak.
+                if (![path isKindOfClass:NSString.class] || [(NSString *)path length] < 2) continue;
                 exec_cmd(JBROOT_PATH("/basebin/jbctl"), "internal", "mount", [NSURL fileURLWithPath:path].fileSystemRepresentation, NULL);
             }
         }

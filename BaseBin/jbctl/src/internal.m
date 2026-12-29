@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #import <libjailbreak/libjailbreak.h>
 #import <sys/mount.h>
+#import <sys/stat.h>
 
 SInt32 CFUserNotificationDisplayAlert(CFTimeInterval timeout, CFOptionFlags flags, CFURLRef iconURL, CFURLRef soundURL, CFURLRef localizationURL, CFStringRef alertHeader, CFStringRef alertMessage, CFStringRef defaultButtonTitle, CFStringRef alternateButtonTitle, CFStringRef otherButtonTitle, CFOptionFlags *responseFlags) API_AVAILABLE(ios(3.0));
 
@@ -93,27 +94,99 @@ int fakelib_set_mounted(bool mounted)
 }
 */
 
+// mount/unmount run with the kernel ucred, and the path comes from a
+// mobile-writable plist / settings input, so validate before touching
+// anything: absolute, standardized (no ".." escape out of JBROOT/mnt),
+// not "/" itself, not inside JBROOT/mnt, and not a symlink. Returns the
+// standardized path or nil.
+static NSString *validatedMountPath(NSString *path)
+{
+    if (![path isKindOfClass:NSString.class] || path.length < 2 || ![path hasPrefix:@"/"]) return nil;
+    NSString *standardized = [path stringByStandardizingPath];
+    if (standardized.length < 2 || ![standardized hasPrefix:@"/"]) return nil;
+    NSString *mntRoot = JBROOT_PATH(@"/mnt");
+    if (!mntRoot.length) return nil;
+    if ([standardized isEqualToString:mntRoot] ||
+        [standardized hasPrefix:[mntRoot stringByAppendingString:@"/"]]) return nil;
+    struct stat st;
+    if (lstat(standardized.fileSystemRepresentation, &st) != 0 || S_ISLNK(st.st_mode)) return nil;
+    return standardized;
+}
+
+// YES if any existing component of path below root (exclusive) is a
+// symlink, which would let copy/remove/move escape root.
+static bool hasSymlinkComponentBelow(NSString *path, NSString *root)
+{
+    if (![path hasPrefix:[root stringByAppendingString:@"/"]]) return true;
+    NSString *relative = [path substringFromIndex:root.length + 1];
+    NSString *current = root;
+    for (NSString *component in [relative pathComponents]) {
+        current = [current stringByAppendingPathComponent:component];
+        struct stat st;
+        if (lstat(current.fileSystemRepresentation, &st) != 0) return false; // does not exist yet
+        if (S_ISLNK(st.st_mode)) return true;
+    }
+    return false;
+}
+
 void initMountPath(NSString *mountPath)
 {
     NSFileManager *fileManager = [NSFileManager defaultManager];
+    NSString *standardized = validatedMountPath(mountPath);
+    if (!standardized) {
+        printf("initMountPath: rejecting invalid mount path %s\n", mountPath.UTF8String ?: "(null)");
+        return;
+    }
+    BOOL isDirectory = NO;
+    if (![fileManager fileExistsAtPath:standardized isDirectory:&isDirectory] || !isDirectory) return;
+
+    NSString *mntRoot = JBROOT_PATH(@"/mnt");
+    NSString *newPath = [mntRoot stringByAppendingString:standardized];
+    if (hasSymlinkComponentBelow(newPath, mntRoot)) {
+        printf("initMountPath: rejecting symlinked path under mnt: %s\n", newPath.UTF8String);
+        return;
+    }
+
     bool new = NO;
-
-    if([fileManager fileExistsAtPath:mountPath]){
-        NSString *newPath = [NSString stringWithFormat:@"%@%@", JBROOT_PATH(@"/mnt"), mountPath];
-
-        if (![fileManager fileExistsAtPath:newPath]) {
-            [fileManager createDirectoryAtPath:newPath withIntermediateDirectories:YES attributes:nil error:nil];
-            new = YES;
-        } else if([fileManager contentsOfDirectoryAtPath:newPath error:nil].count == 0){
-            new = YES;
+    if (![fileManager fileExistsAtPath:newPath]) {
+        NSError *error = nil;
+        if (![fileManager createDirectoryAtPath:newPath withIntermediateDirectories:YES attributes:nil error:&error]) {
+            printf("initMountPath: create %s failed: %s\n", newPath.UTF8String, error.localizedDescription.UTF8String);
+            return;
         }
+        new = YES;
+    } else if ([fileManager contentsOfDirectoryAtPath:newPath error:nil].count == 0) {
+        new = YES;
+    }
+    if (!new) return;
 
-        if(new){
-            NSString *tmpPath = [NSString stringWithFormat:@"%@_tmp", newPath];
-            [fileManager copyItemAtPath:mountPath toPath:tmpPath error:nil];
-            [fileManager removeItemAtPath:newPath error:nil];
-            [fileManager moveItemAtPath:tmpPath toPath:newPath error:nil];
+    NSString *tmpPath = [NSString stringWithFormat:@"%@_tmp", newPath];
+    struct stat tmpStat;
+    if (lstat(tmpPath.fileSystemRepresentation, &tmpStat) == 0) {
+        if (S_ISLNK(tmpStat.st_mode)) {
+            printf("initMountPath: rejecting symlinked tmp path %s\n", tmpPath.UTF8String);
+            return;
         }
+        [fileManager removeItemAtPath:tmpPath error:nil];
+    }
+
+    // Copy first and only drop the (empty) destination after the copy
+    // succeeded, so a failed copy cannot delete the mount contents.
+    NSError *error = nil;
+    if (![fileManager copyItemAtPath:standardized toPath:tmpPath error:&error]) {
+        printf("initMountPath: copy %s -> %s failed: %s\n", standardized.UTF8String, tmpPath.UTF8String, error.localizedDescription.UTF8String);
+        [fileManager removeItemAtPath:tmpPath error:nil];
+        return;
+    }
+    if ([fileManager fileExistsAtPath:newPath] &&
+        ![fileManager removeItemAtPath:newPath error:&error]) {
+        printf("initMountPath: remove %s failed: %s\n", newPath.UTF8String, error.localizedDescription.UTF8String);
+        [fileManager removeItemAtPath:tmpPath error:nil];
+        return;
+    }
+    if (![fileManager moveItemAtPath:tmpPath toPath:newPath error:&error]) {
+        printf("initMountPath: move %s -> %s failed: %s\n", tmpPath.UTF8String, newPath.UTF8String, error.localizedDescription.UTF8String);
+        [fileManager removeItemAtPath:tmpPath error:nil];
     }
 }
 
@@ -235,16 +308,26 @@ if(access(JBROOT_PATH("/.disable_auto_uicache"), F_OK) == 0) {
 	}
 	else if (!strcmp(command, "mount")) {
 		int ret = 11;
+		if (argc < 2 || !argv[1] || !argv[1][0]) {
+			printf("mount: missing path argument\n");
+			return -1;
+		}
+		NSString *mountPath = validatedMountPath([NSString stringWithUTF8String:argv[1]]);
+		BOOL isDirectory = NO;
+		if (!mountPath || ![[NSFileManager defaultManager] fileExistsAtPath:mountPath isDirectory:&isDirectory] || !isDirectory) {
+			printf("mount: rejecting invalid mount path %s\n", argv[1]);
+			return -1;
+		}
 		// Here we fake a mount
 		printf("Getting kernel ucred...\n");
 		uint64_t orgUcred = 0;
 		if (jbclient_root_steal_ucred(0, &orgUcred) == 0) {
 			// Here we steal the kernel ucred
 			// This allows us to mount to paths that would otherwise be restricted by sandbox
-			printf("Applying mount %s...\n",argv[1]);
-			initMountPath([NSString stringWithUTF8String:argv[1]]);
-			NSString *newMountPath = [NSString stringWithFormat:@"%@%s", JBROOT_PATH(@"/mnt"), argv[1]];
-			ret = mount("bindfs", argv[1], MNT_RDONLY, (void *)newMountPath.UTF8String);
+			printf("Applying mount %s...\n", mountPath.UTF8String);
+			initMountPath(mountPath);
+			NSString *newMountPath = [JBROOT_PATH(@"/mnt") stringByAppendingString:mountPath];
+			ret = mount("bindfs", mountPath.fileSystemRepresentation, MNT_RDONLY, (void *)newMountPath.UTF8String);
 			printf("ret = %d\n",ret);
 			// revert
 			printf("Dropping kernel ucred...\n");
@@ -254,14 +337,30 @@ if(access(JBROOT_PATH("/.disable_auto_uicache"), F_OK) == 0) {
 	}
 	else if (!strcmp(command, "unmount")) {
 		int ret = 12;
+		if (argc < 2 || !argv[1] || !argv[1][0]) {
+			printf("unmount: missing path argument\n");
+			return -1;
+		}
+		NSString *mountPath = validatedMountPath([NSString stringWithUTF8String:argv[1]]);
+		if (!mountPath) {
+			printf("unmount: rejecting invalid mount path %s\n", argv[1]);
+			return -1;
+		}
+		// Only force-unmount an actual mount point, never an arbitrary path.
+		struct statfs fsb;
+		if (statfs(mountPath.fileSystemRepresentation, &fsb) != 0 ||
+			strcmp(fsb.f_mntonname, mountPath.fileSystemRepresentation) != 0) {
+			printf("unmount: %s is not a mount point\n", mountPath.UTF8String);
+			return -1;
+		}
 		// Here we fake a mount
 		printf("Getting kernel ucred...\n");
 		uint64_t orgUcred = 0;
 		if (jbclient_root_steal_ucred(0, &orgUcred) == 0) {
 			// Here we steal the kernel ucred
 			// This allows us to mount to paths that would otherwise be restricted by sandbox
-			printf("Applying unmount %s\n",argv[1]);
-			ret = unmount(argv[1], MNT_FORCE);
+			printf("Applying unmount %s\n", mountPath.UTF8String);
+			ret = unmount(mountPath.fileSystemRepresentation, MNT_FORCE);
 			printf("ret = %d\n",ret);
 			// revert
 			printf("Dropping kernel ucred...\n");
