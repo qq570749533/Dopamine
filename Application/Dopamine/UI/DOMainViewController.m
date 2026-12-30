@@ -104,14 +104,9 @@
                 [[DOEnvironmentManager sharedManager] rebootUserspace];
             }];
         }],
-        [UIAction actionWithTitle:DOLocalizedString(@"Menu_SafeMode_Title") image:[UIImage systemImageNamed:@"shield.slash" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"safe-mode" handler:^(__kindof UIAction * _Nonnull action) {
+        [UIAction actionWithTitle:DOLocalizedString(@"Menu_SafeMode_Title") image:[UIImage systemImageNamed:@"shield" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"safe-mode" handler:^(__kindof UIAction * _Nonnull action) {
             [self fadeToBlack:^{
                 [[DOEnvironmentManager sharedManager] enterSafeMode];
-            }];
-        }],
-        [UIAction actionWithTitle:DOLocalizedString(@"Menu_Enable_Injection_Title") image:[UIImage systemImageNamed:@"checkmark.circle" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]] identifier:@"enable-injection" handler:^(__kindof UIAction * _Nonnull action) {
-            [self fadeToBlack:^{
-                [[DOEnvironmentManager sharedManager] enableTweakInjection];
             }];
         }]
     ] delegate:self];

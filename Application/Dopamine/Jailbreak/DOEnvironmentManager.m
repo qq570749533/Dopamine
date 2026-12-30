@@ -360,27 +360,10 @@ int reboot3(uint64_t flags, ...);
 
 - (void)enterSafeMode
 {
-    // 方案B：只落安全模式标记，不删 basebin/present，避免环境半禁用导致重进黑屏
-    if ([self isJailbroken]) {
-        NSString *safeModePath = JBROOT_PATH(@"/basebin/.safe_mode");
-        [self runAsRoot:^{
-            [self runUnsandboxed:^{
-                [[NSData data] writeToFile:safeModePath atomically:YES];
-            }];
-        }];
-    }
-    [self runAsRoot:^{
-        [self runUnsandboxed:^{
-            exec_cmd_trusted(JBROOT_PATH("/usr/bin/killall"), "-11", "SpringBoard", NULL);
-        }];
-    }];
-    // 退出当前进程，避免残留隐藏视图导致再次进入黑屏
-    exit(0);
-}
-
-- (void)enableTweakInjection
-{
-    // 删除安全模式标记以恢复插件注入，随后注销
+    // 真安全模式：不落 .safe_mode 持久禁用标记（那是禁用注入，点状态栏退不出来）。
+    // 先清掉可能存在的旧标记，保证退出安全模式后插件正常恢复；
+    // 再以 SIGABRT 让 SpringBoard 崩溃，注入器会以 _SafeMode 安全模式重启，
+    // 点状态栏即可退出安全模式恢复插件（与音量键安全模式 raise(SIGABRT) 相同机制）。
     if ([self isJailbroken]) {
         NSString *safeModePath = JBROOT_PATH(@"/basebin/.safe_mode");
         [self runAsRoot:^{
@@ -389,7 +372,13 @@ int reboot3(uint64_t flags, ...);
             }];
         }];
     }
-    [self respring];
+    [self runAsRoot:^{
+        [self runUnsandboxed:^{
+            exec_cmd_trusted(JBROOT_PATH("/usr/bin/killall"), "-6", "SpringBoard", NULL);
+        }];
+    }];
+    // 退出当前进程，避免残留隐藏视图导致再次进入黑屏
+    exit(0);
 }
 
 - (void)refreshJailbreakApps
