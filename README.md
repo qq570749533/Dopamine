@@ -1,15 +1,16 @@
-# roothide Dopamine 2
+# Dopamine RootHide 白名单版
 
-- Document: https://github.com/roothide/Developer
+Dopamine 2.4.9 RootHide 白名单版：复刻自 w2599/Dopamine，仅保留该版本基线，不含 3.0+
 
-- Support: https://twitter.com/roothideDev
+## 基本信息
 
-- Discord: https://discord.gg/ZvY2Yjw8GA
+- 包名：`—（.tipa 应用）`
+- 当前版本：`2.4.9.27.663`
+- 架构：`arm64e`
+- 构建：GitHub Actions `build_Release`（macos-15-intel，免 brew）
 
+## 功能
 
-# How To Build
-
-- [build your own tipa on github action](BUILD.md).
-
-- or ref to [.github/workflows/roothide.yml](.github/workflows/roothide.yml) if you want to build it on macOS.
-
+- 基于 Dopamine 2.4.9 的 RootHide 白名单版，复刻自 w2599/Dopamine。
+- 仅保留该版本基线，不含 3.0+。
+- 只保留 build_Release 工作流构建本仓 .tipa。
