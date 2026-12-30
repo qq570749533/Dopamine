@@ -360,21 +360,25 @@ int reboot3(uint64_t flags, ...);
 
 - (void)enterSafeMode
 {
-    // 真安全模式：不落 .safe_mode 持久禁用标记（那是禁用注入，点状态栏退不出来）。
-    // 先清掉可能存在的旧标记，保证退出安全模式后插件正常恢复；
-    // 再以 SIGABRT 让 SpringBoard 崩溃，注入器会以 _SafeMode 安全模式重启，
-    // 点状态栏即可退出安全模式恢复插件（与音量键安全模式 raise(SIGABRT) 相同机制）。
-    if ([self isJailbroken]) {
-        NSString *safeModePath = JBROOT_PATH(@"/basebin/.safe_mode");
-        [self runAsRoot:^{
-            [self runUnsandboxed:^{
-                [[NSFileManager defaultManager] removeItemAtPath:safeModePath error:nil];
-            }];
-        }];
-    }
+    // 真安全模式（ElleKit/libhooker MobileSafety）：注入器认的是 jbroot 下
+    // /var/mobile/.eksafemode 标记。上一版外部 killall -6 只注销没进安全模式，
+    // 因为崩溃信号没被注入器的信号处理器落标记。改为直接落标记再注销：
+    // SpringBoard 重启时注入器见标记不加载插件并显示安全模式界面，
+    // 点状态栏可重新打开界面，退出安全模式会删标记并重启 SpringBoard 恢复插件。
+    // 同时清掉 basebin/.safe_mode 持久禁用标记，保证退出后插件正常恢复。
+    NSString *disablePath = JBROOT_PATH(@"/basebin/.safe_mode");
+    NSString *markerPath = JBROOT_PATH(@"/var/mobile/.eksafemode");
     [self runAsRoot:^{
         [self runUnsandboxed:^{
-            exec_cmd_trusted(JBROOT_PATH("/usr/bin/killall"), "-6", "SpringBoard", NULL);
+            NSFileManager *fm = [NSFileManager defaultManager];
+            [fm removeItemAtPath:disablePath error:nil];
+            [fm createDirectoryAtPath:[markerPath stringByDeletingLastPathComponent]
+          withIntermediateDirectories:YES attributes:nil error:nil];
+            [[NSData data] writeToFile:markerPath atomically:NO];
+            // 标记以 root 写入，退出安全模式时 SpringBoard（mobile）要能删掉它
+            chown(markerPath.fileSystemRepresentation, 501, 501);
+            chmod(markerPath.fileSystemRepresentation, 0666);
+            exec_cmd_trusted(JBROOT_PATH("/usr/bin/killall"), "SpringBoard", NULL);
         }];
     }];
     // 退出当前进程，避免残留隐藏视图导致再次进入黑屏
